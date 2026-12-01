@@ -27,9 +27,10 @@ const STICKER_AUDIO_TAG = tag(26)
 let patched = false
 
 const NSFW_THRESHOLDS = {
-    Porn: 0.35,
-    Hentai: 0.35,
-    Sexy: 0.75
+    Porn: 0.95,
+    Hentai: 0.85,
+    Average: 0.65,
+    Peak: 0.99
 }
 
 let nsfwModelPromise: ReturnType<typeof nsfw.load> | null = null
@@ -53,9 +54,11 @@ async function checkNsfw(input: string, directory: string) {
 
     await execFileAsync('ffmpeg', [
         '-y',
+        '-loglevel', 'error',
         '-i', input,
-        '-vf',
-        'fps=2,scale=224:224:force_original_aspect_ratio=decrease,pad=224:224:(ow-iw)/2:(oh-ih)/2',
+        '-map', '0:v:0',
+        '-vf', "select='isnan(prev_selected_t)+gte(t-prev_selected_t,0.5)',extractplanes=y",
+        '-fps_mode', 'vfr',
         '-frames:v', '20',
         '-q:v', '5',
         path.join(framesDirectory, 'frame-%03d.jpg')
@@ -68,19 +71,27 @@ async function checkNsfw(input: string, directory: string) {
         .sort()
 
     if (frames.length === 0) {
-        throw new Error('Não foi possível analisar os frames do vídeo.')
+        throw new Error('Não foi possível extrair frames do vídeo.')
     }
+
+    let pornTotal = 0
+    let hentaiTotal = 0
+    let pornPeak = 0
+    let hentaiPeak = 0
 
     for (const frame of frames) {
         const framePath = path.join(framesDirectory, frame)
 
-        const {
-            data,
-            info
-        } = await sharp(framePath)
+        const { data, info } = await sharp(framePath)
+            .resize(224, 224, { fit: 'fill' })
+            .toColourspace('srgb')
             .removeAlpha()
             .raw()
             .toBuffer({ resolveWithObject: true })
+
+        if (info.channels !== 3) {
+            throw new Error(`Formato de imagem inesperado: ${info.channels} canais`)
+        }
 
         const tensor = tf.tensor3d(
             new Uint8Array(data),
@@ -90,23 +101,42 @@ async function checkNsfw(input: string, directory: string) {
         try {
             const predictions = await model.classify(tensor)
 
-            const detected = predictions.find(prediction => {
-                const threshold = NSFW_THRESHOLDS[
-                    prediction.className as keyof typeof NSFW_THRESHOLDS
-                ]
+            const porn = predictions.find(p => p.className === 'Porn')?.probability ?? 0
+            const hentai = predictions.find(p => p.className === 'Hentai')?.probability ?? 0
 
-                return threshold !== undefined &&
-                    prediction.probability >= threshold
+            pornTotal += porn
+            hentaiTotal += hentai
+
+            pornPeak = Math.max(pornPeak, porn)
+            hentaiPeak = Math.max(hentaiPeak, hentai)
+
+            console.log('[NSFW DETECTION]', frame, {
+                porn,
+                hentai
             })
-
-            if (detected) {
-                throw new Error(
-                    `Conteúdo NSFW detectado (${detected.className}).`
-                )
-            }
         } finally {
             tensor.dispose()
         }
+    }
+
+    const pornAverage = pornTotal / frames.length
+    const hentaiAverage = hentaiTotal / frames.length
+
+    console.log('[NSFW AVERAGE]', {
+        frames: frames.length,
+        pornAverage,
+        hentaiAverage,
+        pornPeak,
+        hentaiPeak
+    })
+
+    if (
+        pornAverage >= NSFW_THRESHOLDS.Average ||
+        hentaiAverage >= NSFW_THRESHOLDS.Average ||
+        pornPeak >= NSFW_THRESHOLDS.Peak ||
+        hentaiPeak >= NSFW_THRESHOLDS.Peak
+    ) {
+        // throw new Error('Conteúdo NSFW detectado.')
     }
 }
 

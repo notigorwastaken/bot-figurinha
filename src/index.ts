@@ -19,7 +19,19 @@ const logger = P({ level: 'silent' })
 installSoundStickerPatch()
 export const groupCache = new NodeCache<GroupMetadata>({ stdTTL: 5 * 60, useClones: false })
 const mediaQueue = new MediaQueue(500)
+async function withTyping(
+    sock: any,
+    jid: string,
+    callback: () => Promise<void>
+) {
+    await sock.sendPresenceUpdate('composing', jid)
 
+    try {
+        await callback()
+    } finally {
+        await sock.sendPresenceUpdate('paused', jid).catch(() => { })
+    }
+}
 async function connectToWhatsApp() {
     const { state, saveCreds } = await useMultiFileAuthState('auth_info_baileys')
 
@@ -92,62 +104,69 @@ async function connectToWhatsApp() {
 
             if (!isVideo && !isImage) continue
 
+            const caption = (
+                content.imageMessage?.caption ??
+                content.videoMessage?.caption ??
+                ''
+            ).trim()
+
+            if (!/^\/s(?:\s|$)/i.test(caption)) continue
+
             if (!m.key.id) {
                 console.warn('Media message ignored because it has no message ID:', jid)
                 continue
             }
-
             const result = mediaQueue.enqueue(`${jid}:${m.key.id}`, async () => {
 
                 if (isVideo) {
                     console.log('Video received from:', jid)
+                    await withTyping(sock, jid, async () => {
+                        const media = await downloadMediaMessage(
+                            m,
+                            'buffer',
+                            {}
+                        ) as Buffer
 
-                    const media = await downloadMediaMessage(
-                        m,
-                        'buffer',
-                        {}
-                    ) as Buffer
+                        try {
+                            await createSoundSticker(
+                                sock,
+                                jid,
+                                media,
+                                m
+                            )
 
-                    try {
-                        await createSoundSticker(
-                            sock,
-                            jid,
-                            media,
-                            m
-                        )
+                            console.log('Sound sticker sent successfully!')
+                        } catch (error: any) {
+                            if (error.message?.includes('Conteúdo NSFW detectado')) {
+                                await sock.sendMessage(
+                                    jid,
+                                    {
+                                        text: '🚫 Conteúdo impróprio detectado! A criação da figurinha foi bloqueada.'
+                                    },
+                                    {
+                                        quoted: m
+                                    }
+                                )
 
-                        console.log('Sound sticker sent successfully!')
-                    } catch (error: any) {
-                        if (error.message?.includes('Conteúdo NSFW detectado')) {
+                                return
+                            }
+
+                            console.error('[STICKER ERROR]', error)
+
                             await sock.sendMessage(
                                 jid,
                                 {
-                                    text: '🚫 Conteúdo impróprio detectado! A criação da figurinha foi bloqueada.'
+                                    text: '❌ Não foi possível processar o vídeo.'
                                 },
                                 {
                                     quoted: m
                                 }
                             )
-
-                            return
                         }
-
-                        console.error('[STICKER ERROR]', error)
-
-                        await sock.sendMessage(
-                            jid,
-                            {
-                                text: '❌ Não foi possível processar o vídeo.'
-                            },
-                            {
-                                quoted: m
-                            }
-                        )
-                    }
+                    });
 
                     return
                 }
-
                 console.log('Image received from:', jid)
 
                 const media = await downloadMediaMessage(

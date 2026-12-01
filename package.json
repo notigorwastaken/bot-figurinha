@@ -15,6 +15,7 @@
   "dependencies": {
     "@hapi/boom": "^10.0.1",
     "@tensorflow/tfjs": "^4.22.0",
+    "@tensorflow/tfjs-node": "^4.22.0",
     "@whiskeysockets/baileys": "^7.0.0-rc14",
     "express": "^5.3.0",
     "fluent-ffmpeg": "^2.1.3",
