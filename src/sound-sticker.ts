@@ -136,7 +136,7 @@ async function checkNsfw(input: string, directory: string) {
         pornPeak >= NSFW_THRESHOLDS.Peak ||
         hentaiPeak >= NSFW_THRESHOLDS.Peak
     ) {
-        // throw new Error('Conteúdo NSFW detectado.')
+        throw new Error('Conteúdo NSFW detectado.')
     }
 }
 

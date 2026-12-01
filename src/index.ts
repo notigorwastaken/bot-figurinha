@@ -15,7 +15,7 @@ import { MediaQueue } from './media-queue.js'
 import NodeCache from '@cacheable/node-cache'
 import { startServer } from './express/index.js'
 
-const logger = P({ level: 'silent' })
+const logger = P({ level: 'info' })
 installSoundStickerPatch()
 export const groupCache = new NodeCache<GroupMetadata>({ stdTTL: 5 * 60, useClones: false })
 const mediaQueue = new MediaQueue(500)
@@ -36,6 +36,7 @@ async function connectToWhatsApp() {
     const { state, saveCreds } = await useMultiFileAuthState('auth_info_baileys')
 
     const sock = makeWASocket({
+        logger,
         auth: {
             creds: state.creds,
             keys: makeCacheableSignalKeyStore(state.keys, logger),
